@@ -34,6 +34,9 @@ async def main(
             f.write(result)
         logging.info(f"Saved result to {result_file}")
 
+    from ii_researcher.delivery import deliver_report
+
+    await asyncio.to_thread(deliver_report, result, question)
     return result
 
 
