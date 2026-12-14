@@ -1,4 +1,6 @@
-//! II Deep Search - A reusable implementation of the II Deep Search agent
+//! II-Researcher, a deep search agent for referenced answers.
+//!
+//! II Deep Search: A reusable implementation of the II Deep Search agent
 
 pub mod cli;
 pub mod compress;
