@@ -1,0 +1,30 @@
+[package]
+name = "ii-researcher"
+version = "0.1.6"
+edition = "2021"
+license = "Apache-2.0"
+description = "An open-source deep search agent that browses the web, reasons over what it finds, and writes comprehensive, referenced answers to hard questions."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "io-std", "io-util", "net", "time", "sync", "process"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+rand = "0.9"
+async-trait = "0.1"
+scraper = "0.20"
+ego-tree = "0.6"
+url = "2"
+regex = "1"
+fancy-regex = "0.14"
+unicode-normalization = "0.1"
+unidecode = "0.3"
+pulldown-cmark = "0.12"
+lopdf = "0.48"
+tempfile = "3"
+encoding_rs = "0.8"
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+futures-core = "0.3"
+futures-util = "0.3"

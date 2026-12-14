@@ -12,5 +12,6 @@ COPY litellm_config.yaml /app/litellm_config.yaml
 
 EXPOSE 4000
 
-# Run litellm server with the provided config file
-CMD ["litellm", "--config", "litellm_config.yaml"]
+# Run litellm server with the provided config file, explicitly on
+# 0.0.0.0:4000 so the api service can reach it as http://litellm:4000
+CMD ["litellm", "--config", "litellm_config.yaml", "--host", "0.0.0.0", "--port", "4000"]

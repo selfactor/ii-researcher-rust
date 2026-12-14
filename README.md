@@ -255,6 +255,25 @@ litellm_settings:
 python ii_researcher/cli.py --question "your question here" --stream
 ```
 
+### Rust port
+
+The same surfaces are also available as Rust binaries (`ii-researcher`,
+`ii-researcher-api`, `ii-researcher-mcp`) built from the `rust/` package.
+They read the same `.env.example` keys and talk to the same external
+LiteLLM/OpenAI-compatible endpoint; the Python implementation remains
+available until cutover (see `rust/docs/cutover.md`).
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --locked --bins
+cargo run --manifest-path rust/Cargo.toml --locked --bin ii-researcher -- --question "your question here" --stream
+cargo run --manifest-path rust/Cargo.toml --locked --bin ii-researcher-api   # http://localhost:8000
+cargo run --manifest-path rust/Cargo.toml --locked --bin ii-researcher-mcp   # MCP over stdio
+```
+
+Full setup, Compose, frontend, and troubleshooting commands are in
+[`rust/README.md`](rust/README.md). The Python publishing path below
+is unchanged; Rust has no release workflow yet.
+
 ## 🖥️ Usage
 
 ### Using the CLI
@@ -322,16 +341,22 @@ mcp install mcp/server.py -f .env
 Make sure your environment variables are set (step 2 of Quick Start), then:
 
 ```bash
-docker compose up --build -d
+# Bundled LiteLLM proxy (supply a litellm_config.yaml first). The
+# inline OPENAI_BASE_URL wins over .env, whose http://localhost:4000
+# default is unreachable inside a container.
+OPENAI_BASE_URL=http://litellm:4000 docker compose --profile litellm up --build -d
+
+# Or an external OpenAI-compatible endpoint (no bundled proxy):
+OPENAI_BASE_URL=https://your-litellm.example docker compose up --build -d
 ```
 
-This starts three services:
+This starts the frontend and the Rust API backend (SSE streaming).
 
 | Service | Description | URL |
 |---------|-------------|-----|
 | `frontend` | Next.js web UI | http://localhost:3000 |
-| `api` | FastAPI backend (SSE streaming) | http://localhost:8000 |
-| `litellm` | LiteLLM proxy server | http://localhost:4000 |
+| `api` | Rust backend (SSE streaming) | http://localhost:8000 |
+| `litellm` | LiteLLM proxy server (profile `litellm` only) | http://localhost:4000 |
 
 ```bash
 # View logs

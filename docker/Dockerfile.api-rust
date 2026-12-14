@@ -1,0 +1,53 @@
+# syntax=docker/dockerfile:1
+#
+# Rust API image (R92): locked multi-stage build of the
+# `ii-researcher-api` binary (R80) on port 8000.
+#
+# Build context is the repository root:
+#   docker build -f docker/Dockerfile.api-rust -t ii_researcher/api .
+#
+# The Python image at docker/Dockerfile.api is unchanged and remains
+# the rollback path (`python api.py`).
+
+# ---- Build stage -------------------------------------------------------
+# Debian 12 (bookworm) glibc must match the runtime stage below.
+FROM rust:1-bookworm AS builder
+
+WORKDIR /build
+
+# Locked build: Cargo.lock pins every dependency; --locked fails the
+# build instead of silently updating the lockfile.
+COPY rust/Cargo.toml rust/Cargo.lock ./
+COPY rust/src ./src
+RUN cargo build --locked --release --bin ii-researcher-api
+
+# ---- Runtime stage -----------------------------------------------------
+# Python slim is used only to provide the `yt-dlp` executable that the
+# YouTube caption adapter spawns from PATH (rust/src/scrape/youtube.rs),
+# matching the Python backend's yt-dlp dependency. The browser adapter
+# talks HTTP WebDriver to an external endpoint and needs no browser
+# binary in this image. LiteLLM stays an external service reached via
+# OPENAI_BASE_URL (see docker-compose.yml).
+FROM python:3.12-slim-bookworm AS runtime
+
+# ca-certificates: TLS roots for outbound HTTPS (model/search/scrape).
+# yt-dlp>=2025.2.19 mirrors the Python backend's declared dependency.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir 'yt-dlp>=2025.2.19'
+
+RUN useradd --system --create-home --uid 10001 appuser
+
+COPY --from=builder /build/target/release/ii-researcher-api /usr/local/bin/ii-researcher-api
+
+WORKDIR /app
+RUN chown appuser:appuser /app
+USER appuser
+
+ENV II_RESEARCHER_API_HOST=0.0.0.0 \
+    II_RESEARCHER_API_PORT=8000
+
+EXPOSE 8000
+
+CMD ["/usr/local/bin/ii-researcher-api"]

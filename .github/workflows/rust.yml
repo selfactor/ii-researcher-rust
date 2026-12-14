@@ -1,0 +1,29 @@
+name: II Researcher Rust Test & Lint
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        components: rustfmt, clippy
+    - name: Check formatting with cargo fmt
+      run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+    - name: Lint with clippy
+      run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+    # Tests use canned responses and loopback stubs; no real provider
+    # credentials or external services are required.
+    - name: Test with cargo test
+      run: cargo test --manifest-path rust/Cargo.toml --locked

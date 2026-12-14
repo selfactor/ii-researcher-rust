@@ -68,3 +68,7 @@ litellm.yaml
 
 litellm_config.yaml
 .envrc
+
+# Rust port build output (cargo --manifest-path rust/Cargo.toml
+# defaults to rust/target when CARGO_TARGET_DIR is unset)
+/rust/target/
