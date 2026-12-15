@@ -83,6 +83,12 @@ cargo run --manifest-path rust/Cargo.toml --locked --bin ii-researcher -- \
 Flags (same as Python): `--question <QUESTION>` (required),
 `--stream`, `--save-report` (writes a Markdown file in the current
 directory), `--report-type basic|advanced` (default `basic`).
+
+Use `--depth 1` (the default) for the existing research behavior. Depths
+`2` through `5` allow up to that many passes. `--depth exhaustive` keeps
+searching until a fresh, successful pass finds no new distinct source URLs.
+Deeper runs carry forward earlier evidence and write one final report.
+Provider errors and timeouts surface as failures.
 Non-streaming runs print nothing to stdout; streaming prints tokens
 as they arrive. Argument errors exit 2; run failures print the error
 to stderr and exit 1.

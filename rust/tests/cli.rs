@@ -254,6 +254,33 @@ fn assert_stub_requests(captured: &[CapturedRequest], expected_models: &[&str]) 
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+async fn explicit_depth_one_preserves_saved_basic_and_advanced_reports() {
+    for report_type in ["basic", "advanced"] {
+        let mut reports = Vec::new();
+        for depth_args in [&[][..], &["--depth", "1"][..]] {
+            let (addr, captured, stub) = start_stub().await;
+            let dir = tempfile::tempdir().expect("temp dir");
+            let mut args = vec![
+                "--question",
+                "What is AI?",
+                "--report-type",
+                report_type,
+                "--save-report",
+            ];
+            args.extend_from_slice(depth_args);
+            let output = run_cli(dir.path(), &args, &format!("http://{addr}/v1")).await;
+            assert!(output.status.success(), "{}", output.stderr);
+            reports.push((
+                std::fs::read(dir.path().join("What_is_AI_.md")).unwrap(),
+                captured.lock().unwrap().len(),
+            ));
+            stub.abort();
+        }
+        assert_eq!(reports[0], reports[1]);
+    }
+}
+
+#[tokio::test]
 async fn non_streaming_run_saves_report_and_prints_nothing() {
     let (addr, captured, stub) = start_stub().await;
     let dir = tempfile::tempdir().expect("temp dir");

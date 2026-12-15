@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod agent;
+pub mod depth;
 pub mod fences;
 pub mod literals;
 pub mod output;

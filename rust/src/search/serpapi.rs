@@ -25,9 +25,19 @@ pub async fn search(
     api_key: Option<&str>,
     base_url: &str,
 ) -> Vec<SearchResult> {
-    let Ok(mut url) = reqwest::Url::parse(base_url) else {
-        return Vec::new();
-    };
+    search_checked(query, max_results, http, api_key, base_url)
+        .await
+        .unwrap_or_default()
+}
+
+pub(super) async fn search_checked(
+    query: &str,
+    max_results: usize,
+    http: &Client,
+    api_key: Option<&str>,
+    base_url: &str,
+) -> Option<Vec<SearchResult>> {
+    let mut url = reqwest::Url::parse(base_url).ok()?;
     {
         let mut pairs = url.query_pairs_mut();
         pairs
@@ -36,18 +46,16 @@ pub async fn search(
     }
     let response = match http.get(url).send().await {
         Ok(response) => response,
-        Err(_) => return Vec::new(),
+        Err(_) => return None,
     };
     if response.status().as_u16() != 200 {
-        return Vec::new();
+        return None;
     }
     let body: Value = match response.json().await {
         Ok(body) => body,
-        Err(_) => return Vec::new(),
+        Err(_) => return None,
     };
-    let Some(results) = body.get("organic_results").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+    let results = body.get("organic_results").and_then(Value::as_array)?;
     let mut mapped = Vec::new();
     for result in results {
         if mapped.len() >= max_results {
@@ -58,11 +66,11 @@ pub async fn search(
             result.get("link").and_then(Value::as_str),
             result.get("snippet").and_then(Value::as_str),
         ) else {
-            return Vec::new();
+            return None;
         };
         mapped.push(SearchResult::new(title, url, snippet));
     }
-    mapped
+    Some(mapped)
 }
 
 #[cfg(test)]

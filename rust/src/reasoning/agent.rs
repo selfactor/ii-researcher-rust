@@ -55,6 +55,7 @@ use crate::tools::history::ToolHistory;
 use crate::tools::registry::{ToolRegistry, ToolStreamEvent};
 
 use super::action::Action;
+use super::depth::{DepthProgress, ResearchDepth};
 use super::output::ModelOutput;
 use super::stream::{
     process_stream as process_token_stream, RunCancellation, StreamProcessing, StreamTermination,
@@ -550,6 +551,18 @@ impl ReasoningAgent {
         on_token: Option<TokenCallback<'_>>,
         is_stream: bool,
     ) -> Result<String> {
+        self.run_with_depth(ResearchDepth::One, on_token, is_stream)
+            .await
+    }
+
+    /// Gather evidence according to the selected depth, then render one report.
+    pub async fn run_with_depth(
+        &mut self,
+        depth: ResearchDepth,
+        on_token: Option<TokenCallback<'_>>,
+        is_stream: bool,
+    ) -> Result<String> {
+        let mut depth = DepthProgress::new(depth, &mut self.tool_history);
         self.deadline = self
             .run_timeout
             .map(|timeout| tokio::time::Instant::now() + timeout);
@@ -559,6 +572,10 @@ impl ReasoningAgent {
             self.check_active()?;
             let available_tools = self.registry.format_tool_descriptions();
             let current_date = self.clock.now_formatted();
+            let pass_instructions = depth
+                .as_ref()
+                .map(|depth| depth.instructions(&self.instructions));
+            let instructions = pass_instructions.as_deref().unwrap_or(&self.instructions);
 
             let content = if is_stream {
                 let model = self.model.clone();
@@ -569,7 +586,7 @@ impl ReasoningAgent {
                     model.stream(
                         &self.config,
                         &mut self.trace,
-                        &self.instructions,
+                        instructions,
                         &available_tools,
                         &current_date,
                         &cancellation,
@@ -596,7 +613,7 @@ impl ReasoningAgent {
                     model.complete(
                         &self.config,
                         &mut self.trace,
-                        &self.instructions,
+                        instructions,
                         &available_tools,
                         &current_date,
                         &cancellation,
@@ -633,6 +650,12 @@ impl ReasoningAgent {
                     .turns
                     .push(Turn::new(model_output, action_result, suffix));
             } else {
+                if let Some(depth) = &mut depth {
+                    if !depth.finish_pass(&mut self.tool_history)? {
+                        self.trace.turns.push(Turn::new(model_output, "", None));
+                        continue;
+                    }
+                }
                 model_output.is_last = true;
                 self.trace.turns.push(Turn::new(model_output, "", None));
                 self.check_active()?;
@@ -1081,7 +1104,7 @@ mod tests {
 
         async fn execute(
             &self,
-            _tool_history: Option<&mut ToolHistory>,
+            tool_history: Option<&mut ToolHistory>,
             arguments: &ToolArguments,
             _config: &AgentConfig,
         ) -> std::result::Result<String, ServiceError> {
@@ -1090,6 +1113,21 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("execute {}", arguments.to_json_value()));
+            if let Some(history) = tool_history.filter(|history| history.search_pass.is_some()) {
+                if let Some(LiteralValue::List(queries)) = arguments.get("queries") {
+                    for query in queries {
+                        if let LiteralValue::String(query) = query {
+                            let pass = history.search_pass.as_mut().unwrap();
+                            if query == "failed" {
+                                pass.failed += 1;
+                            } else {
+                                pass.succeeded += 1;
+                                history.add_searched_queries([query.clone()]);
+                            }
+                        }
+                    }
+                }
+            }
             match self.mode {
                 ToolMode::Return => match &self.result {
                     Ok(text) => Ok(text.clone()),
@@ -1465,6 +1503,134 @@ mod tests {
         );
         assert!(agent.instructions.contains(FIXED_DATE));
         assert!(agent.instructions.contains("web_search"));
+    }
+
+    fn depth_fixture(sources: &[&str]) -> (Arc<ScriptedModel>, Fixture) {
+        let turns: Vec<_> =
+            sources
+                .iter()
+                .flat_map(|source| {
+                    [
+            format!("\x60\x60\x60py\nweb_search(queries=[{source:?}])\n\x60\x60\x60<end_code>"),
+            "pass summary".into(),
+        ]
+                })
+                .collect();
+        let responses: Vec<_> = turns.iter().map(String::as_str).collect();
+        let model = ScriptedModel::new(&responses, &[]);
+        let fixture = make_fixture(
+            model.clone(),
+            ToolMode::Return,
+            ReporterMode::Normal,
+            Duration::ZERO,
+        );
+        (model, fixture)
+    }
+
+    #[tokio::test]
+    async fn depth_one_matches_legacy() {
+        for report_type in [ReportType::Basic, ReportType::Advanced] {
+            let (legacy_model, legacy_fixture) = depth_fixture(&["https://a.example"]);
+            let (explicit_model, explicit_fixture) = depth_fixture(&["https://a.example"]);
+            let request = RunRequest {
+                report_type,
+                ..fast_request()
+            };
+            let mut legacy = legacy_fixture
+                .service
+                .create_run("q", request.clone())
+                .unwrap();
+            let mut explicit = explicit_fixture.service.create_run("q", request).unwrap();
+            assert_eq!(
+                legacy.run(None, false).await.unwrap(),
+                explicit
+                    .run_with_depth("1".parse().unwrap(), None, false)
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(legacy.trace, explicit.trace);
+            assert_eq!(
+                *legacy_model.requests.lock().unwrap(),
+                *explicit_model.requests.lock().unwrap()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn depth_numbered_bounds_passes() {
+        for limit in [2, 3, 4, 5] {
+            let sources = [
+                "https://a.example",
+                "https://b.example",
+                "https://c.example",
+                "https://d.example",
+                "https://e.example",
+            ];
+            let (model, fixture) = depth_fixture(&sources);
+            let mut agent = fixture.service.create_run("q", fast_request()).unwrap();
+            let depth = limit.to_string().parse().unwrap();
+            assert_eq!(
+                agent.run_with_depth(depth, None, false).await.unwrap(),
+                "# Final report"
+            );
+            assert_eq!(model.complete_calls.load(Ordering::SeqCst), limit * 2);
+            assert_eq!(fixture.reporter_calls.lock().unwrap().len(), 1);
+            assert_eq!(agent.tool_history.get_searched_queries().len(), limit);
+        }
+    }
+
+    #[tokio::test]
+    async fn depth_exhaustive_requires_successful_no_growth() {
+        let (model, fixture) = depth_fixture(&[
+            "https://a.example/post",
+            "https://b.example/post",
+            "https://A.example:443/post/#duplicate",
+            "https://must-not-run.example",
+        ]);
+        let mut agent = fixture.service.create_run("q", fast_request()).unwrap();
+        assert_eq!(
+            agent
+                .run_with_depth(ResearchDepth::Exhaustive, None, false)
+                .await
+                .unwrap(),
+            "# Final report"
+        );
+        assert_eq!(model.complete_calls.load(Ordering::SeqCst), 6);
+        assert_eq!(fixture.reporter_calls.lock().unwrap().len(), 1);
+        assert!(!agent
+            .tool_history
+            .was_searched("https://must-not-run.example"));
+    }
+
+    #[tokio::test]
+    async fn depth_does_not_treat_failure_as_convergence() {
+        for (sources, expected) in [
+            (
+                &["https://a.example", "failed"][..],
+                "search provider failure",
+            ),
+            (&["https://a.example"][..], "ended without a fresh search"),
+        ] {
+            let (_, fixture) = depth_fixture(sources);
+            let mut agent = fixture.service.create_run("q", fast_request()).unwrap();
+            let error = agent
+                .run_with_depth(ResearchDepth::Exhaustive, None, false)
+                .await
+                .unwrap_err();
+            assert!(error.public_message().contains(expected));
+            assert!(fixture.reporter_calls.lock().unwrap().is_empty());
+        }
+
+        let (_, fixture) = depth_fixture(&["https://a.example"]);
+        let request = fast_request();
+        request.cancellation.cancel();
+        let mut agent = fixture.service.create_run("q", request).unwrap();
+        let error = agent
+            .run_with_depth(ResearchDepth::Exhaustive, None, false)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), "cancelled");
+        assert!(fixture.reporter_calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

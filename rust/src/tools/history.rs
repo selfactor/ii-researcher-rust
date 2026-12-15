@@ -16,6 +16,14 @@ use std::collections::HashSet;
 pub struct ToolHistory {
     visited_urls: HashSet<String>,
     searched_queries: HashSet<String>,
+    pub(crate) search_pass: Option<SearchPass>,
+}
+
+/// Evidence from fresh provider requests within a single deeper pass.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchPass {
+    pub(crate) succeeded: usize,
+    pub(crate) failed: usize,
 }
 
 impl ToolHistory {

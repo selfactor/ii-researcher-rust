@@ -47,6 +47,7 @@ use ii_researcher::model::transport::ModelTransport;
 use ii_researcher::reasoning::agent::{
     HttpModelClient, ReportGenerator, ReportType, RunRequest, RunService,
 };
+use ii_researcher::reasoning::depth::ResearchDepth;
 use ii_researcher::reasoning::stream::{RunCancellation, TokenCallback};
 use ii_researcher::reasoning::trace::Trace;
 use ii_researcher::report::ReportBuilder;
@@ -69,6 +70,10 @@ struct Args {
     /// Stream the result
     #[arg(long)]
     stream: bool,
+
+    /// Research passes (1–5), or exhaustive until a pass finds no new sources
+    #[arg(long, default_value = "1")]
+    depth: ResearchDepth,
 
     /// Report type
     #[arg(long = "report-type", default_value = "basic", value_parser = ["basic", "advanced"])]
@@ -185,7 +190,8 @@ async fn run(args: Args) -> Result<()> {
         ..Default::default()
     };
     let result = service
-        .execute(args.question.clone(), request, Some(&on_token), args.stream)
+        .create_run(args.question.clone(), request)?
+        .run_with_depth(args.depth, Some(&on_token), args.stream)
         .await?;
 
     if args.save_report {
@@ -260,6 +266,17 @@ mod tests {
         // Flags without the question are still missing the question.
         let error = parse(&["ii-researcher", "--stream", "--save-report"]).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    #[test]
+    fn depth_accepts_only_supported_values() {
+        for depth in ["1", "2", "3", "4", "5", "exhaustive"] {
+            assert!(parse(&["ii-researcher", "--question", "q", "--depth", depth]).is_ok());
+        }
+        for depth in ["0", "6", "deep", "Exhaustive", "", "01"] {
+            let error = parse(&["ii-researcher", "--question", "q", "--depth", depth]).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ValueValidation);
+        }
     }
 
     #[test]

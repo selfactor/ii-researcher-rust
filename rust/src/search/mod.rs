@@ -262,15 +262,27 @@ impl SearchClient {
         query: Option<&str>,
         max_results: Option<usize>,
     ) -> Result<Vec<SearchResult>, SearchError> {
+        Ok(self
+            .search_checked(query, max_results)
+            .await?
+            .unwrap_or_default())
+    }
+
+    /// Keeps a successful empty response distinct from a provider failure.
+    pub(crate) async fn search_checked(
+        &self,
+        query: Option<&str>,
+        max_results: Option<usize>,
+    ) -> Result<Option<Vec<SearchResult>>, SearchError> {
         let Some(query) = self.effective_query(query) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let max_results = self.effective_max_results(max_results);
         match SearchProvider::parse(&self.search_provider)? {
             SearchProvider::Tavily => {
                 let env = env_key("TAVILY_API_KEY");
                 let api_key = self.tavily_api_key.as_deref().or(env.as_deref());
-                Ok(tavily::search(
+                Ok(tavily::search_checked(
                     query,
                     max_results,
                     &self.http,
@@ -282,7 +294,7 @@ impl SearchClient {
             SearchProvider::SerpApi => {
                 let env = serpapi_env_key();
                 let api_key = self.serpapi_api_key.as_deref().or(env.as_deref());
-                Ok(serpapi::search(
+                Ok(serpapi::search_checked(
                     query,
                     max_results,
                     &self.http,
@@ -294,10 +306,14 @@ impl SearchClient {
             SearchProvider::Jina => {
                 let env = env_key("JINA_API_KEY");
                 let api_key = self.jina_api_key.as_deref().or(env.as_deref());
-                Ok(
-                    jina::search(query, max_results, &self.http, api_key, &self.jina_base_url)
-                        .await,
+                Ok(jina::search_checked(
+                    query,
+                    max_results,
+                    &self.http,
+                    api_key,
+                    &self.jina_base_url,
                 )
+                .await)
             }
         }
     }

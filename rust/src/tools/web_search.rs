@@ -227,8 +227,23 @@ impl WebSearchTool {
         let max_results = cap(config.tool.max_search_results);
 
         let mut result = String::new();
+        let deeper = tool_history
+            .as_ref()
+            .is_some_and(|history| history.search_pass.is_some());
         for query in queries.iter().take(take) {
-            if self.searched_queries.contains(query) {
+            let query_key = if deeper {
+                query
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .to_lowercase()
+            } else {
+                query.clone()
+            };
+            if deeper && query_key.is_empty() {
+                continue;
+            }
+            if self.searched_queries.contains(&query_key) {
                 result.push_str(&prompts::duplicate_query_message(query));
                 result.push('\n');
                 continue;
@@ -237,7 +252,7 @@ impl WebSearchTool {
             // Mark before searching: Python adds the query inside
             // its try block ahead of the search, so failures still
             // count as searched.
-            self.searched_queries.insert(query.clone());
+            self.searched_queries.insert(query_key);
 
             let client = self
                 .client
@@ -250,8 +265,22 @@ impl WebSearchTool {
             // internal. Python's search() returns {} there, so the
             // user-visible output is a bare Query line with no
             // result blocks and no recorded URLs.
-            let results = client.search(None, None).await.unwrap_or_default();
+            let response = client.search_checked(None, None).await.ok().flatten();
+            if let Some(pass) = tool_history
+                .as_deref_mut()
+                .and_then(|history| history.search_pass.as_mut())
+            {
+                if response.is_some() {
+                    pass.succeeded += 1;
+                } else {
+                    pass.failed += 1;
+                }
+            }
             result.push_str(&format!("Query: {query}\n"));
+            if deeper && response.is_none() {
+                result.push_str("Search provider failed to return usable results.\n");
+            }
+            let results = response.unwrap_or_default();
             for (index, item) in results.iter().enumerate() {
                 result.push_str(&format!(
                     "Output {}:\nTitle: {}\nURL: {}\nSnippet: {}\n{SEPARATOR}\n",
@@ -323,6 +352,42 @@ mod tests {
 
     fn queries(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[tokio::test]
+    async fn depth_search_distinguishes_empty_results_from_failure() {
+        use crate::tools::history::SearchPass;
+
+        for (status, body, expected) in [
+            (
+                200,
+                r#"{"results":[]}"#,
+                SearchPass {
+                    succeeded: 1,
+                    failed: 0,
+                },
+            ),
+            (
+                503,
+                "unavailable",
+                SearchPass {
+                    succeeded: 0,
+                    failed: 1,
+                },
+            ),
+        ] {
+            let stub = StubServer::start(status, body).await;
+            let mut tool = tool_for(&stub);
+            let mut history = ToolHistory::new();
+            history.search_pass = Some(SearchPass::default());
+            for query in ["  depth Search  ", "depth search"] {
+                tool.execute(Some(&mut history), &[query.into()], &tavily_config())
+                    .await;
+            }
+            assert_eq!(stub.hits(), 1);
+            assert_eq!(history.search_pass, Some(expected));
+            assert!(history.get_searched_queries().is_empty());
+        }
     }
 
     #[test]
